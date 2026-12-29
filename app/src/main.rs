@@ -8,13 +8,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use fingerpost_core::browse::{Listing, Reader, name_of};
+use fingerpost_core::clipboard;
 use fingerpost_core::index::Index;
 use fingerpost_core::jobs::{self, Runner};
 use fingerpost_core::settings::Settings;
 use fingerpost_core::thumbs::Thumbs;
 use fingerpost_core::types::{Action, Change, Clash, Item, Job, Kind, Progress, Query};
 use fingerpost_core::undo::UndoLog;
-use fingerpost_core::clipboard;
 use headroom_core::places::Places;
 use headroom_core::sys;
 use serde::Serialize;
@@ -67,9 +67,28 @@ impl App {
         sys::drives()
             .into_iter()
             .filter_map(|d| {
-                let item = self.read.item(&PathBuf::from(format!("{}:\\", d.letter))).ok()?;
-                let parts = self.read.index.by_kind(d.letter).into_iter().map(|(kind, size)| Part { kind, size });
-                Some(Drive { item, letter: d.letter, label: d.label, total: d.total, free: d.free, parts: parts.collect() })
+                let item = self
+                    .read
+                    .item(&PathBuf::from(format!("{}:\\", d.letter)))
+                    .ok()?;
+                let parts = self
+                    .read
+                    .index
+                    .by_kind(d.letter)
+                    .into_iter()
+                    .map(|(kind, size)| Part { kind, size });
+                Some(Drive {
+                    item,
+                    letter: d.letter,
+                    label: if d.label.is_empty() && d.system {
+                        "Windows".into()
+                    } else {
+                        d.label
+                    },
+                    total: d.total,
+                    free: d.free,
+                    parts: parts.collect(),
+                })
             })
             .collect()
     }
@@ -82,7 +101,14 @@ impl App {
             .places
             .personal
             .iter()
-            .filter_map(|p| Some((SHOWN.iter().position(|n| name_of(p).eq_ignore_ascii_case(n))?, self.read.item(p).ok()?)))
+            .filter_map(|p| {
+                Some((
+                    SHOWN
+                        .iter()
+                        .position(|n| name_of(p).eq_ignore_ascii_case(n))?,
+                    self.read.item(p).ok()?,
+                ))
+            })
             .collect();
         found.sort_by_key(|f| f.0);
         found.into_iter().map(|f| f.1).collect()
@@ -92,9 +118,17 @@ impl App {
 #[tauri::command(async)]
 fn home(app: Shared<'_>) -> Value {
     let read = &app.read;
-    let own = |p: &PathBuf| p.parent().is_some() && !read.places.personal.contains(p) && *p != read.places.profile;
-    let mut folders: Vec<Item> =
-        read.settings.favourites(sys::now()).iter().filter(|p| own(p)).filter_map(|p| read.item(p).ok()).take(6).collect();
+    let own = |p: &PathBuf| {
+        p.parent().is_some() && !read.places.personal.contains(p) && *p != read.places.profile
+    };
+    let mut folders: Vec<Item> = read
+        .settings
+        .favourites(sys::now())
+        .iter()
+        .filter(|p| own(p))
+        .filter_map(|p| read.item(p).ok())
+        .take(6)
+        .collect();
     // Until there is a habit to go on, the usual places are a fair guess.
     for item in app.places() {
         if folders.len() < 4 {
@@ -106,7 +140,13 @@ fn home(app: Shared<'_>) -> Value {
 
 #[tauri::command(async)]
 fn places(app: Shared<'_>) -> Value {
-    let pinned: Vec<Item> = app.read.settings.pins().iter().filter_map(|p| app.read.item(p).ok()).collect();
+    let pinned: Vec<Item> = app
+        .read
+        .settings
+        .pins()
+        .iter()
+        .filter_map(|p| app.read.item(p).ok())
+        .collect();
     json!({ "places": app.places(), "pinned": pinned, "drives": app.drives() })
 }
 
@@ -134,7 +174,11 @@ fn refresh(app: Shared<'_>, id: u32) -> Answer<Listing> {
 #[tauri::command(async)]
 fn look_inside(app: Shared<'_>, id: u32) -> Answer<Value> {
     let path = app.path(id)?;
-    let inside = app.read.index.look_inside(&path, 6).ok_or("Still reading your drives. Try again in a moment.")?;
+    let inside = app
+        .read
+        .index
+        .look_inside(&path, 6)
+        .ok_or("Still reading your drives. Try again in a moment.")?;
     let pictures: Vec<Item> = inside.pictures.iter().map(|m| app.read.found(m)).collect();
     Ok(json!({
         "item": app.read.item(&path)?,
@@ -149,8 +193,14 @@ fn look_inside(app: Shared<'_>, id: u32) -> Answer<Value> {
 #[tauri::command(async)]
 fn details(app: Shared<'_>, id: u32) -> Answer<Value> {
     let path = app.path(id)?;
-    let open_in = if path.is_file() { sys::open_in(&path) } else { Vec::new() };
-    Ok(json!({ "item": app.read.item(&path)?, "path": path, "opened_by_you": app.read.opened(&path), "open_in": open_in }))
+    let open_in = if path.is_file() {
+        sys::open_in(&path)
+    } else {
+        Vec::new()
+    };
+    Ok(
+        json!({ "item": app.read.item(&path)?, "path": path, "opened_by_you": app.read.opened(&path), "open_in": open_in }),
+    )
 }
 
 #[tauri::command(async)]
@@ -170,17 +220,24 @@ fn index_progress(app: Shared<'_>) -> Progress {
 fn launch(app: Shared<'_>, id: u32) -> Answer<()> {
     let path = app.path(id)?;
     if !path.exists() {
-        return Err(format!("\u{201c}{}\u{201d} isn't there any more.", name_of(&path)));
+        return Err(format!(
+            "\u{201c}{}\u{201d} isn't there any more.",
+            name_of(&path)
+        ));
     }
     let opened = sys::shell_open("open", &path.to_string_lossy(), "");
-    opened.then_some(()).ok_or_else(|| "Windows doesn't have a program for that kind of file.".into())
+    opened
+        .then_some(())
+        .ok_or_else(|| "Windows doesn't have a program for that kind of file.".into())
 }
 
 #[tauri::command(async)]
 fn reveal(app: Shared<'_>, id: u32) -> Answer<()> {
     // Names can't contain quotes on Windows, so quoting is enough.
     let args = format!("/select,\"{}\"", app.path(id)?.display());
-    sys::shell_open("open", "explorer.exe", &args).then_some(()).ok_or_else(|| "Windows' explorer wouldn't open.".into())
+    sys::shell_open("open", "explorer.exe", &args)
+        .then_some(())
+        .ok_or_else(|| "Windows' explorer wouldn't open.".into())
 }
 
 #[tauri::command(async)]
@@ -193,7 +250,8 @@ fn rename(app: Shared<'_>, id: u32, name: &str) -> Answer<Item> {
 
 #[tauri::command(async)]
 fn new_folder(app: Shared<'_>, id: u32, name: &str) -> Answer<Item> {
-    app.read.item(&jobs::new_folder(&app.path(id)?, name, &app.undo)?)
+    app.read
+        .item(&jobs::new_folder(&app.path(id)?, name, &app.undo)?)
 }
 
 #[tauri::command(async)]
@@ -207,7 +265,13 @@ fn clashes(app: Shared<'_>, ids: Vec<u32>, target: u32) -> Answer<Vec<String>> {
 }
 
 #[tauri::command(async)]
-fn start(app: Shared<'_>, action: Action, ids: Vec<u32>, target: Option<u32>, clash: Clash) -> Answer<u32> {
+fn start(
+    app: Shared<'_>,
+    action: Action,
+    ids: Vec<u32>,
+    target: Option<u32>,
+    clash: Clash,
+) -> Answer<u32> {
     let target = target.map(|t| app.path(t)).transpose()?;
     app.runner.start(action, app.paths(&ids)?, target, clash)
 }
@@ -245,12 +309,22 @@ fn clip_copy(app: Shared<'_>, ids: Vec<u32>, cut: bool) -> Answer<()> {
 #[tauri::command(async)]
 fn clip_paste(app: Shared<'_>, target: u32, clash: Clash) -> Answer<u32> {
     let (sources, cut) = clipboard::take()?;
-    app.runner.start(if cut { Action::Move } else { Action::Copy }, sources, Some(app.path(target)?), clash)
+    let action = if cut { Action::Move } else { Action::Copy };
+    let job = app
+        .runner
+        .start(action, sources, Some(app.path(target)?), clash)?;
+    if cut {
+        // Cut files can only be pasted once.
+        let _ = clipboard::clear();
+    }
+    Ok(job)
 }
 
 #[tauri::command(async)]
 fn set_colour(app: Shared<'_>, id: u32, colour: Option<String>) -> Answer<()> {
-    app.read.settings.set_colour(&app.path(id)?, colour.as_deref())
+    app.read
+        .settings
+        .set_colour(&app.path(id)?, colour.as_deref())
 }
 
 #[tauri::command(async)]
@@ -259,7 +333,10 @@ fn pin(app: Shared<'_>, id: u32, on: bool) -> Answer<()> {
 }
 
 fn begin(handle: &AppHandle) -> Result<App, Box<dyn std::error::Error>> {
-    let roots = sys::drives().iter().map(|d| PathBuf::from(format!("{}:\\", d.letter))).collect();
+    let roots = sys::drives()
+        .iter()
+        .map(|d| PathBuf::from(format!("{}:\\", d.letter)))
+        .collect();
     let (progress, changed, job) = (handle.clone(), handle.clone(), handle.clone());
     let index = Index::start(
         roots,
@@ -267,7 +344,9 @@ fn begin(handle: &AppHandle) -> Result<App, Box<dyn std::error::Error>> {
             let _ = progress.emit("index", p);
         },
         move |folders| {
-            let Some(app) = changed.try_state::<Arc<App>>() else { return };
+            let Some(app) = changed.try_state::<Arc<App>>() else {
+                return;
+            };
             for id in folders.iter().filter_map(|f| app.read.ids.known(f)) {
                 let _ = changed.emit("changed", json!({ "folder": id }));
             }
@@ -278,14 +357,31 @@ fn begin(handle: &AppHandle) -> Result<App, Box<dyn std::error::Error>> {
         let _ = job.emit("job", j);
     });
     let settings = Settings::load(&handle.path().app_local_data_dir()?);
-    Ok(App { read: Reader::new(Places::detect(), settings, index), runner, undo, thumbs: Thumbs::default() })
+    Ok(App {
+        read: Reader::new(Places::detect(), settings, index),
+        runner,
+        undo,
+        thumbs: Thumbs::default(),
+    })
 }
 
 /// Serves `http://thumb.localhost/<id>?s=<size>`.
-fn picture(handle: &AppHandle, uri: &tauri::http::Uri, reply: impl FnOnce(Response<Vec<u8>>) + Send + 'static) {
-    let missing = || Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()).unwrap_or_default();
+fn picture(
+    handle: &AppHandle,
+    uri: &tauri::http::Uri,
+    reply: impl FnOnce(Response<Vec<u8>>) + Send + 'static,
+) {
+    let missing = || {
+        Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Vec::new())
+            .unwrap_or_default()
+    };
     let id = uri.path().trim_start_matches('/').parse().ok();
-    let px = uri.query().and_then(|q| q.strip_prefix("s=")?.parse().ok()).unwrap_or(256);
+    let px = uri
+        .query()
+        .and_then(|q| q.strip_prefix("s=")?.parse().ok())
+        .unwrap_or(256);
     let app = handle.try_state::<Arc<App>>();
     let Some((app, path)) = app.and_then(|app| Some((app.clone(), app.path(id?).ok()?))) else {
         return reply(missing());
@@ -310,7 +406,9 @@ fn main() {
             }
         }))
         .register_asynchronous_uri_scheme_protocol("thumb", |context, request, responder| {
-            picture(context.app_handle(), request.uri(), move |response| responder.respond(response));
+            picture(context.app_handle(), request.uri(), move |response| {
+                responder.respond(response)
+            });
         })
         .setup(|app| {
             let state = begin(app.handle())?;
@@ -318,9 +416,32 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            home, places, open, open_path, up, refresh, look_inside, details, find, index_progress, launch, reveal,
-            rename, new_folder, check, clashes, start, cancel, retry, jobs_now, changes, undo, clip_copy, clip_paste,
-            set_colour, pin
+            home,
+            places,
+            open,
+            open_path,
+            up,
+            refresh,
+            look_inside,
+            details,
+            find,
+            index_progress,
+            launch,
+            reveal,
+            rename,
+            new_folder,
+            check,
+            clashes,
+            start,
+            cancel,
+            retry,
+            jobs_now,
+            changes,
+            undo,
+            clip_copy,
+            clip_paste,
+            set_colour,
+            pin
         ])
         .run(tauri::generate_context!())
         .expect("Fingerpost couldn't start");

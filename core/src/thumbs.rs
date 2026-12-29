@@ -10,12 +10,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use headroom_core::places::verbatim;
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW,
-    HBITMAP, ReleaseDC,
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
+    GetObjectW, HBITMAP, ReleaseDC,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY,
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    SIIGBF_THUMBNAILONLY,
 };
 use windows::core::HSTRING;
 
@@ -40,7 +41,9 @@ impl Cache {
         self.order.push_back(key.clone());
         self.pictures.insert(key, picture);
         while self.bytes > HELD_BYTES {
-            let Some(old) = self.order.pop_front() else { break };
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
             if let Some(gone) = self.pictures.remove(&old) {
                 self.bytes -= gone.len();
             }
@@ -55,7 +58,10 @@ pub struct Thumbs {
 impl Default for Thumbs {
     fn default() -> Self {
         let (work, jobs) = channel::<(PathBuf, i32, Reply)>();
-        let (jobs, cache) = (Arc::new(Mutex::new(jobs)), Arc::new(Mutex::new(Cache::default())));
+        let (jobs, cache) = (
+            Arc::new(Mutex::new(jobs)),
+            Arc::new(Mutex::new(Cache::default())),
+        );
         for _ in 0..3 {
             let (jobs, cache) = (jobs.clone(), cache.clone());
             std::thread::spawn(move || {
@@ -65,12 +71,17 @@ impl Default for Thumbs {
                 }
             });
         }
-        Self { work: Mutex::new(work) }
+        Self {
+            work: Mutex::new(work),
+        }
     }
 }
 
 fn next(jobs: &Mutex<Receiver<(PathBuf, i32, Reply)>>) -> Option<(PathBuf, i32, Reply)> {
-    jobs.lock().unwrap_or_else(PoisonError::into_inner).recv().ok()
+    jobs.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .recv()
+        .ok()
 }
 
 impl Thumbs {
@@ -85,7 +96,12 @@ fn get(path: &Path, px: i32, cache: &Mutex<Cache>) -> Picture {
     let meta = std::fs::metadata(verbatim(path)).ok()?;
     let modified = meta.modified().map(headroom_core::sys::unix).unwrap_or(0);
     let key = (path.to_path_buf(), modified, px);
-    if let Some(held) = cache.lock().unwrap_or_else(PoisonError::into_inner).pictures.get(&key) {
+    if let Some(held) = cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .pictures
+        .get(&key)
+    {
         return Some(held.clone());
     }
     let icon = Kind::of(&path.to_string_lossy()) == Kind::Program;
@@ -93,7 +109,10 @@ fn get(path: &Path, px: i32, cache: &Mutex<Cache>) -> Picture {
     if let Ok(read) = meta.accessed() {
         put_back_read_date(path, read);
     }
-    cache.lock().unwrap_or_else(PoisonError::into_inner).keep(key, picture.clone());
+    cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .keep(key, picture.clone());
     Some(picture)
 }
 
@@ -101,15 +120,23 @@ fn get(path: &Path, px: i32, cache: &Mutex<Cache>) -> Picture {
 /// otherwise make a forgotten video look recently used, here and in Headroom.
 fn put_back_read_date(path: &Path, read: std::time::SystemTime) {
     const WRITE_ATTRIBUTES: u32 = 0x100;
-    if let Ok(file) = OpenOptions::new().access_mode(WRITE_ATTRIBUTES).open(verbatim(path)) {
+    if let Ok(file) = OpenOptions::new()
+        .access_mode(WRITE_ATTRIBUTES)
+        .open(verbatim(path))
+    {
         let _ = file.set_times(FileTimes::new().set_accessed(read));
     }
 }
 
 unsafe fn draw(path: &Path, px: i32, icon: bool) -> Option<Vec<u8>> {
     unsafe {
-        let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
-        let how = if icon { SIIGBF_ICONONLY } else { SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK };
+        let factory: IShellItemImageFactory =
+            SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
+        let how = if icon {
+            SIIGBF_ICONONLY
+        } else {
+            SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK
+        };
         let bitmap = factory.GetImage(SIZE { cx: px, cy: px }, how).ok()?;
         let png = encode(bitmap);
         let _ = DeleteObject(bitmap.into());
@@ -140,7 +167,15 @@ unsafe fn encode(bitmap: HBITMAP) -> Option<Vec<u8>> {
     let lines = unsafe {
         let screen = GetDC(None);
         let out = Some(pixels.as_mut_ptr().cast());
-        let lines = GetDIBits(screen, bitmap, 0, height as u32, out, &mut info, DIB_RGB_COLORS);
+        let lines = GetDIBits(
+            screen,
+            bitmap,
+            0,
+            height as u32,
+            out,
+            &mut info,
+            DIB_RGB_COLORS,
+        );
         ReleaseDC(None, screen);
         lines
     };

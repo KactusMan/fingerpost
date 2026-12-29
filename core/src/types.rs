@@ -19,14 +19,19 @@ pub enum Kind {
 
 impl Kind {
     pub fn of(name: &str) -> Self {
-        let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        let ext = name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
         match ext.as_str() {
-            "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "avif" | "svg" | "ico"
-            | "psd" | "ai" | "raw" | "cr2" | "cr3" | "nef" | "arw" | "dng" => Self::Picture,
+            "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "avif"
+            | "svg" | "ico" | "psd" | "ai" | "raw" | "cr2" | "cr3" | "nef" | "arw" | "dng" => {
+                Self::Picture
+            }
             "mp4" | "mkv" | "mov" | "avi" | "wmv" | "webm" | "m4v" | "mpg" | "mpeg" => Self::Video,
             "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "wma" | "opus" => Self::Audio,
-            "pdf" | "doc" | "docx" | "xls" | "xlsx" | "csv" | "ppt" | "pptx" | "txt" | "md" | "rtf" | "odt"
-            | "epub" => Self::Document,
+            "pdf" | "doc" | "docx" | "xls" | "xlsx" | "csv" | "ppt" | "pptx" | "txt" | "md"
+            | "rtf" | "odt" | "epub" => Self::Document,
             "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "xz" | "iso" => Self::Archive,
             "exe" | "msi" | "msix" | "bat" | "cmd" | "ps1" | "lnk" | "dll" => Self::Program,
             _ => Self::Other,

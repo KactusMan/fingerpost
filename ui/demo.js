@@ -21,10 +21,12 @@ const kindOf = (name) => { const dot = name.lastIndexOf('.'); return (dot >= 0 &
 
 /** Everything there is; an item's id is its place in this list plus one. */
 const all = [], lower = [];
+let names = null; // every name in one piece, for searching; made again after something changes
 function make(parent, name, dir, size, used, modified, created) {
   const node = { id: all.length + 1, name, parent, dir, kind: dir ? 'folder' : kindOf(name), size, used, modified, created, files: dir ? 0 : 1, kids: dir ? [] : null, gone: false, system: Boolean(parent?.system), photo: null };
   all.push(node);
   lower.push(name.toLowerCase());
+  names = null;
   parent?.kids.push(node);
   return node;
 }
@@ -205,7 +207,7 @@ const walk = (node, visit) => { visit(node); node.kids?.forEach((kid) => walk(ki
 const named = (parent, name, except) => parent.kids.find((kid) => kid !== except && kid.name.toLowerCase() === name.toLowerCase());
 const item = (node) => ({
   id: node.id, name: node.name, folder: node.parent ? pathOf(node.parent) : '', kind: node.kind, is_dir: node.dir, size: node.size,
-  modified: node.modified, created: node.created, used: node.used, hidden: Boolean(node.hidden), colour: node.colour ?? null,
+  modified: node.modified, created: node.created, used: node.dir ? null : node.used, hidden: Boolean(node.hidden), colour: node.colour ?? null,
 });
 
 const binned = { C: 0, D: 0 }; // what's in the Recycle Bin still takes up room
@@ -233,7 +235,7 @@ const shift = (node, to) => { const from = node.parent; detach(node); try { atta
 const bin = (node) => { const { letter } = rootOf(node).drive; detach(node); binned[letter] += node.size; };
 const unbin = (node) => { attach(node, node.parent); binned[rootOf(node).drive.letter] -= node.size; };
 function relabel(node, name) {
-  node.name = name; lower[node.id - 1] = name.toLowerCase(); parts = null;
+  node.name = name; lower[node.id - 1] = name.toLowerCase(); names = parts = null;
   if (!node.dir) node.kind = kindOf(name);
 }
 /** "photo.jpg" becomes "photo (2).jpg", or the next number that is free. */
@@ -294,19 +296,28 @@ async function buildIndex() {
   emit('index', { ...index });
 }
 
+const isLetter = (code) => (code > 96 && code < 123) || (code > 47 && code < 58) || code > 127;
 function find({ text = '', kind = null, min_size = 0, idle_days = 0, limit = 100 }) {
   const began = performance.now(), words = text.toLowerCase().trim().split(/\s+/).filter(Boolean), first = words[0];
   const latest = idle_days ? now() - idle_days * DAY : Infinity, most = limit || 100, best = [];
   let total = 0;
-  search: for (let i = 0; i < all.length; i++) {
+  names ??= lower.join('\n');
+  // The longest word is looked for in one long run of names; the others are checked where it turns up.
+  const rarest = words.reduce((a, b) => (b.length > a.length ? b : a), ''), others = words.filter((word) => word !== rarest);
+  search: for (let i = 0, start = 0; i < all.length; start += lower[i].length + 1, i++) {
+    if (rarest) {
+      const hit = names.indexOf(rarest, start);
+      if (hit < 0) break;
+      while (start + lower[i].length < hit) { start += lower[i].length + 1; i++; }
+    }
     const name = lower[i];
-    for (const word of words) if (!name.includes(word)) continue search;
+    for (const word of others) if (!name.includes(word)) continue search;
     const node = all[i];
     if (node.gone || !node.parent || (kind && node.kind !== kind) || node.size < min_size || node.used > latest) continue;
     total++;
     // Your own files before Windows'; names that start with it, then words that do; then the biggest or the latest used.
     const at = first ? name.indexOf(first) : -1;
-    const score = (node.system ? 0 : 8) + (at === 0 ? 4 : at > 0 && !/[a-z0-9]/.test(name[at - 1]) ? 2 : 0) + node.dir + (min_size || idle_days ? node.size / (1000 * GB) : (node.used - 1.4e9) / 1e9);
+    const score = (node.system ? 0 : 8) + (at === 0 ? 4 : at > 0 && !isLetter(name.charCodeAt(at - 1)) ? 2 : 0) + node.dir + (min_size || idle_days ? node.size / (1000 * GB) : (node.used - 1.4e9) / 1e9);
     if (best.length === most && score <= best[most - 1].score) continue;
     let low = 0, high = best.length;
     while (low < high) { const middle = (low + high) >> 1; if (best[middle].score >= score) low = middle + 1; else high = middle; }
@@ -321,7 +332,7 @@ function find({ text = '', kind = null, min_size = 0, idle_days = 0, limit = 100
 let changes = [], nextChange = 1;
 const record = (title, undo, when = now()) => changes.unshift({ id: nextChange++, title, when, undo });
 bin(draft);
-record('Deleted draft-2.docx', () => unbin(draft), ago(0.2));
+record('Moved draft-2.docx to the Recycle Bin', () => unbin(draft), ago(0.2));
 record('Moved quote.pdf to Contracts', () => shift(quote, downloads), ago(0.1));
 
 /* ---------- Copying, moving and deleting ---------- */
@@ -330,7 +341,7 @@ let photoshopOpen = true, clipboard = null, nextJob = 1;
 const jobs = new Map();
 const isOpen = (node) => photoshopOpen && Boolean(node.openIn);
 const openWithin = (node) => { let open = null; walk(node, (n) => { if (isOpen(n)) open = n; }); return open; };
-const whyNot = (open, node = open) => ({ name: node.name, why: node === open ? `is open in ${open.openIn}.` : `has ${open.name} inside it, which is open in ${open.openIn}.` });
+const whyNot = (open, node = open) => ({ name: node.name, why: `${node === open ? 'It\u2019s' : `${open.name} inside it is`} open in ${open.openIn}. Close it there and try again.` });
 const say = (nodes) => (nodes.length === 1 ? nodes[0].name : `${nodes.length} ${nodes.every((n) => n.dir) ? 'folders' : nodes.some((n) => n.dir) ? 'items' : 'files'}`);
 const readable = (bytes) => (bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / MB))} MB`);
 const publicJob = ({ id, action, state, title, done_bytes, total_bytes, done_files, total_files, seconds_left, problems }) => ({ id, action, state, title, done_bytes, total_bytes, done_files, total_files, seconds_left, problems });
@@ -379,7 +390,7 @@ function begin(action, tasks, clash) {
     if (needs > freeOn(root)) throw `There isn\u2019t enough room on ${root.name} This needs ${readable(needs)}, and ${readable(freeOn(root))} is free.`.replace(': This', ':. This');
     quick = action === 'move' && !needs;
   }
-  const [doing, did] = { copy: ['Copying', 'Copied'], move: ['Moving', 'Moved'], recycle: ['Deleting', 'Deleted'] }[action], where = into ? ` to ${into.name}` : '';
+  const [doing, did] = { copy: ['Copying', 'Copied'], move: ['Moving', 'Moved'], recycle: ['Moving', 'Moved'] }[action], where = ` to ${into?.name ?? 'the Recycle Bin'}`;
   const job = {
     id: nextJob++, action, clash, state: 'running', title: `${doing} ${say(nodes)}${where}`, problems: [], stuck: [], stop: false, seconds_left: null,
     done_bytes: 0, total_bytes: nodes.reduce((sum, n) => sum + n.size, 0), done_files: 0, total_files: nodes.reduce((sum, n) => sum + n.files, 0),
@@ -392,7 +403,7 @@ function begin(action, tasks, clash) {
 /** Does one of the things a job was asked to do. Returns true if any of it went through. */
 function perform(job, task, undo) {
   const { node, into } = task, stuck = [], fail = (problem) => { job.stuck.push(task); job.problems = [...job.problems, problem]; return false; };
-  if (node.gone || into?.gone) return fail({ name: node.name, why: 'isn\u2019t there any more.' });
+  if (node.gone || into?.gone) return fail({ name: node.name, why: 'It isn\u2019t there any more.' });
   const open = openWithin(node);
   if (job.action === 'recycle') {
     if (open) return fail(whyNot(open, node));
@@ -405,7 +416,7 @@ function perform(job, task, undo) {
   if (there && job.clash === 'skip') return false;
   if (there && job.clash === 'replace' && there !== node) {
     const busy = openWithin(there);
-    if (busy) return fail({ name, why: `couldn\u2019t be replaced, because ${busy.name} is open in ${busy.openIn}.` });
+    if (busy) return fail({ name, why: `It couldn\u2019t be replaced, because ${busy.name} is open in ${busy.openIn}.` });
     bin(there); undo.push(() => unbin(there));
   } else if (there) name = freeName(into, name);
   if (job.action === 'copy') {
@@ -472,17 +483,20 @@ const commands = {
   up: ({ id }) => { const node = get(id); return listing(node.parent ?? node); },
   refresh: ({ id }) => listing(getFolder(id)),
   look_inside({ id }) {
-    const node = get(id), found = new Map();
+    const node = get(id), found = new Map(), views = new Map();
     let folders = 0, biggest = null;
     walk(node, (n) => {
       if (n.dir) { folders += n !== node; return; }
       if (!biggest || n.size > biggest.size) biggest = n;
       if (n.kind !== 'picture' || !n.photo) return;
+      if (!views.has(n.photo)) views.set(n.photo, n);
       // One of each photograph, and the whole of it rather than a crop.
       const which = parseInt(n.photo, 10), shown = found.get(which);
       if (!shown || n.photo.length < shown.photo.length) found.set(which, n);
     });
-    return { item: item(node), pictures: [...found.values()].slice(0, 6).map(item), files: node.files, folders, size: node.size, biggest: biggest && item(biggest) };
+    // Where there is only one, the closer views of it stand in for others.
+    const shown = found.size === 1 ? views : found;
+    return { item: item(node), pictures: [...shown.values()].slice(0, 6).map(item), files: node.files, folders, size: node.size, biggest: biggest && item(biggest) };
   },
   details({ id }) { const node = get(id); return { item: item(node), path: pathOf(node), opened_by_you: node.dir || node.system || node.used === node.created ? null : node.used, open_in: isOpen(node) ? [node.openIn] : [] }; },
   find: ({ query }) => find(query),

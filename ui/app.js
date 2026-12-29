@@ -29,7 +29,7 @@ function svg(box, width, height, paths, stretch) {
   for (const [d, fill] of paths) {
     const path = document.createElementNS(SVG, 'path');
     path.setAttribute('d', d);
-    if (fill) path.setAttribute('fill', fill);
+    if (fill) path.style.fill = fill;
     el.append(path);
   }
   return el;
@@ -265,7 +265,7 @@ class View {
     const most = (this.most ??= Math.max(1, ...this.items.map((i) => i.size ?? 0)));
     return h(`.line${this.classes(item)}`, { ...this.props(item), style: { top: `${y}px` } }, smallPicture(item), this.label(item),
       h('span.sz', {}, h('i', {}, item.size !== null && h('u', { style: { width: `${(100 * item.size) / most}%` } })), size(item.size)),
-      h(`span${isOld(item) ? '.old' : ''}`, {}, cap(ago(lastUse(item)))), h('span', {}, cap(ago(item.modified))));
+      h(`span${isOld(item) ? '.old' : ''}`, {}, item.used ? cap(ago(item.used)) : ''), h('span', {}, cap(ago(item.modified))));
   }
 
   choose(item, e = {}) {
@@ -409,6 +409,10 @@ async function readPlaces() {
   if (places) { state.places = places; drawSide(); }
 }
 
+const mark = () => svg('0 0 64 64', 28, 28, [
+  ['M16 0h32a16 16 0 0 1 16 16v32a16 16 0 0 1-16 16H16A16 16 0 0 1 0 48V16A16 16 0 0 1 16 0z', 'var(--ink)'], ['M29 10h6v44h-6z', 'var(--panel)'],
+  ['M14 16h29l8 7-8 7H14z', '#ff6a4d'], ['M50 34H27l-8 6.5 8 6.5h23z', 'var(--panel)'],
+]);
 const PLACE_ICON = { Desktop: 'monitor', Documents: 'file-text', Downloads: 'download-simple', Pictures: 'image', Videos: 'film-strip' };
 
 function segments(drive) {
@@ -426,8 +430,8 @@ function drawSide() {
   const here = state.page === 'folder' ? tab().view.listing?.here.id : null;
   const go = (item) => async () => { if (state.page === 'pair') return visit(await call('open', { id: item.id }), current()); visit(await call('open', { id: item.id })); };
   const drop = (item) => ({ ondragover: (e) => dragOver(e, item), ondragleave: clearDrop, ondrop: (e) => dropOn(e, item) });
-  $('side').replaceChildren(
-    h('.brand', { 'data-tauri-drag-region': true }, h('img', { src: 'mark.svg', alt: '' }), 'Fingerpost'),
+  $('side').replaceChildren(...[
+    h('.brand', { 'data-tauri-drag-region': true }, mark(), 'Fingerpost'),
     h(`button.place${state.page === 'home' ? '.on' : ''}`, { onclick: goHome }, icon('house', 20), 'Home'),
     ...places.map((p) => h(`button.place${p.id === here ? '.on' : ''}`, { onclick: go(p), ...drop(p) }, icon(PLACE_ICON[p.name] ?? 'folder', 20), h('span.clip', {}, p.name))),
     pinned.length > 0 && h('h3', {}, 'Pinned'),
@@ -437,22 +441,22 @@ function drawSide() {
     }, h('i.dot', { style: { background: ink(p)[1] } }), h('span.clip', {}, p.name))),
     h('.drives', {}, drives.map((d) => h('button.drive', { onclick: go(d.item), ...drop(d.item) },
       h('div', {}, h('b.clip', {}, `${d.label || 'Drive'} (${d.letter}:)`), h('span.soft', {}, `${size(d.free)} left`)), segments(d)))),
-  );
+  ].filter(Boolean));
 }
 
 async function pin(item, on) { if ((await call('pin', { id: item.id, on })) !== undefined) readPlaces(); }
 
 /* The bar along the top */
 
-function crumbs(view, typing = false) {
+function crumbs(view, typing = false, label = '') {
   const { trail = [], here } = view?.listing ?? {};
   const box = h('.crumbs', { role: 'navigation', 'aria-label': 'Folder path' });
   const edit = () => {
     const path = trail.length ? [here.folder, here.name].filter(Boolean).join('\\').replace(/\\{2,}/g, '\\') : '';
     const field = h('input', {
       value: path, 'aria-label': 'Go to a folder', spellcheck: 'false', placeholder: 'Type a folder, such as C:\\Users',
-      onkeydown: async (e) => { e.stopPropagation(); if (e.key === 'Escape') field.blur(); if (e.key === 'Enter') { const listing = await call('open_path', { text: field.value }); if (listing) visit(listing, view); } },
-      onblur: () => box.replaceWith(crumbs(view)),
+      onkeydown: async (e) => { e.stopPropagation(); if (e.key === 'Escape') field.blur(); if (e.key === 'Enter') { const listing = await call('open_path', { text: field.value }); if (listing) { if (!view) state.page = 'home'; visit(listing, view); } } },
+      onblur: () => box.replaceWith(crumbs(view, false, label)),
     });
     box.replaceChildren(field);
     requestAnimationFrame(() => { field.focus(); field.select(); });
@@ -460,8 +464,9 @@ function crumbs(view, typing = false) {
   box.edit = edit;
   box.addEventListener('dblclick', (e) => { if (e.target === box) edit(); });
   if (typing) edit();
-  else if (trail.length) {
-    const shown = trail.length > 5 ? [trail[0], null, ...trail.slice(-3)] : trail;
+  else if (!trail.length) box.append(h('span.crumb', {}, label));
+  else {
+    const shown = trail.length > 4 ? [trail[0], null, ...trail.slice(-2)] : trail;
     shown.forEach((item, n) => box.append(...[n > 0 && icon('caret-right', 12), item
       ? h('button.crumb', { title: item.name, onclick: async () => visit(await call('open', { id: item.id }), view), ondragover: (e) => dragOver(e, item), ondragleave: clearDrop, ondrop: (e) => dropOn(e, item) }, item.name)
       : h('span.soft', {}, '\u2026')].filter(Boolean)));
@@ -531,10 +536,10 @@ async function home() {
   const data = await call('home');
   if (!data) return [tabStrip(), bar(h('.grow'))];
   const open = (item) => () => openItem(item);
-  return [tabStrip(), bar(h('.crumbs', {}, h('span.crumb', {}, 'Home'))),
+  return [tabStrip(), bar(crumbs(null, false, 'Home')),
     h('.title', {}, h('div', {}, h('h1', {}, 'Home'), h('p', {}, data.recent.length ? 'Pick up where you left off' : 'Files you open will show up here'))),
     h('.home.enter', {},
-      h('.recent', {}, data.recent.slice(0, 8).map((i) => h('button.tile.file', { onclick: open(i), title: i.name }, h('.pic', {}, thumb(i, 384)), h('b.clip', {}, i.name), h('span.clip', {}, `${i.folder.split('\\').pop() || i.folder}, ${ago(lastUse(i))}`)))),
+      h('.recent', {}, data.recent.slice(0, 6).map((i) => h('button.tile.file', { onclick: open(i), title: i.name }, h('.pic', {}, thumb(i, 384)), h('b.clip', {}, i.name), h('span.clip', {}, `${i.folder.split('\\').pop() || i.folder}, ${ago(lastUse(i))}`)))),
       h('.halves', {},
         h('section', {}, h('h2', {}, 'Folders you use most'), h('.most', {}, data.folders.slice(0, 6).map((f) => h('button', { onclick: open(f), title: f.folder }, smallFolder(f, 54), h('span', { style: { minWidth: 0 } }, h('b.clip', {}, f.name), h('span.soft', {}, size(f.size))))))),
         h('section', {}, h('h2', {}, 'Drives'), data.drives.map((d) => h('button.drv', { onclick: open(d.item) }, h('div', {}, h('b', {}, `${d.label || 'Drive'} (${d.letter}:)`), h('span.soft', {}, `${size(d.free)} left of ${size(d.total)}`)), segments(d),
@@ -926,7 +931,7 @@ function showCard(job) {
       running ? button(null, 'Stop', () => call('cancel', { job: job.id })) : h('button.rb', { 'aria-label': 'Close', onclick: () => { cards.get(job.id)?.remove(); cards.delete(job.id); } }, icon('x', 14))),
     running && h('.meter', { role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(part * 100), 'aria-label': job.title }, h('i', { style: { transform: `scaleX(${part})` } })),
     running && h('p.soft', {}, [job.total_bytes ? `${size(job.done_bytes)} of ${size(job.total_bytes)}` : count(job.done_files, 'file'), left && (left < 60 ? 'under a minute left' : `about ${count(Math.round(left / 60), 'minute')} left`)].filter(Boolean).join(', ')),
-    job.problems.length > 0 && h('.stuck', {}, job.problems.slice(0, 20).map((p) => h('p', {}, h('b', {}, p.name), ` ${p.why}`))),
+    job.problems.length > 0 && h('.stuck', {}, job.problems.slice(0, 20).map((p) => h('p', {}, h('b', { style: { display: 'block' } }, p.name), p.why))),
     !running && h('.row', {}, h('span.grow.soft', {}, 'Everything else went through.'), button(null, 'Try again', async () => { cards.get(job.id)?.remove(); cards.delete(job.id); begin('retry', { job: job.id }); })));
   const old = cards.get(job.id);
   if (old) { card.style.animation = 'none'; old.replaceWith(card); } else $('tray').append(card);

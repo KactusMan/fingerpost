@@ -31,8 +31,14 @@ impl Settings {
     /// Starts fresh if the file is missing or damaged; these are conveniences, not data.
     pub fn load(folder: &Path) -> Self {
         let file = folder.join("settings.json");
-        let saved = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self { file, saved: Mutex::new(saved) }
+        let saved = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Self {
+            file,
+            saved: Mutex::new(saved),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Saved> {
@@ -116,7 +122,11 @@ impl Settings {
         let shift = |path: &Path, from: &Path, to: &Path| -> Option<PathBuf> {
             within(path, from).then(|| {
                 let rest: PathBuf = path.components().skip(from.components().count()).collect();
-                if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) }
+                if rest.as_os_str().is_empty() {
+                    to.to_path_buf()
+                } else {
+                    to.join(rest)
+                }
             })
         };
         saved.colours = std::mem::take(&mut saved.colours)
