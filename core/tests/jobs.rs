@@ -415,6 +415,7 @@ fn cancelling_a_large_copy_leaves_nothing_behind() {
             on_change,
             Rig {
                 across: rig,
+                all_news: true,
                 ..Rig::default()
             },
         );
@@ -424,7 +425,6 @@ fn cancelling_a_large_copy_leaves_nothing_behind() {
             .runner
             .start(action, vec![big.clone()], Some(to.clone()), Clash::Skip)
             .unwrap();
-        // A very fast disk could finish before the first news; the state then says so.
         let job = desk.wait(id);
         *holder.lock().unwrap() = None;
         assert_eq!(job.state, State::Cancelled, "{job:?}");
@@ -799,8 +799,35 @@ fn important_folders_cannot_be_changed() {
 }
 
 #[test]
-fn risky_things_ask_first() {
+fn a_main_folder_kept_elsewhere_is_protected_there_too() {
     let dir = temp();
+    let root = dir.path();
+    let mut places = laptop(root);
+    put(&root.join(r"Big drive\Papers\will.txt"), "mine");
+    let linked = root.join(r"Users\me\Documents");
+    junction(&linked, &root.join(r"Big drive\Papers"));
+    places.personal.push(linked.clone());
+    let desk = desk(Rig {
+        places: Some(places.clone()),
+        ..Rig::default()
+    });
+    for name in [r"Big drive\Papers", "Big drive", r"Users\me\Documents"] {
+        let path = root.join(name);
+        let start = desk
+            .runner
+            .start(Action::Recycle, vec![path.clone()], None, Clash::Skip);
+        assert!(start.is_err(), "{name}");
+        assert!(rename_in(&path, "other", &desk.undo, &places).is_err());
+    }
+    // What's inside is still yours to change.
+    let inside = root.join(r"Big drive\Papers\will.txt");
+    assert!(rename_in(&inside, "new.txt", &desk.undo, &places).is_ok());
+}
+
+#[test]
+fn risky_things_ask_first() {
+    // Not the usual temporary folder: that is inside AppData, where everything belongs to an app.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let places = laptop(dir.path());
     let ask = |path: &Path| check(&[path.to_path_buf()], &places);
     put(&dir.path().join(r"tool\core.dll"), "");

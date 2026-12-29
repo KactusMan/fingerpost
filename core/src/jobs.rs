@@ -583,18 +583,42 @@ pub fn refuse(path: &Path, places: &Places) -> Option<String> {
     None
 }
 
+/// The same places as Windows names them, and where they really are when a link or a short name leads there.
+fn spellings(places: &Places) -> [Places; 2] {
+    let find = |p: &PathBuf| {
+        fs::canonicalize(verbatim(p))
+            .map(|f| PathBuf::from(shown(&f)))
+            .ok()
+            .filter(|f| headroom_core::places::drive_letter(f).is_some())
+            .unwrap_or_else(|| p.clone())
+    };
+    let real = Places {
+        profile: find(&places.profile),
+        local: find(&places.local),
+        roaming: find(&places.roaming),
+        windows: find(&places.windows),
+        program_data: find(&places.program_data),
+        personal: places.personal.iter().map(find).collect(),
+        downloads: find(&places.downloads),
+    };
+    [places.clone(), real]
+}
+
 /// Tidies a path and makes sure it may be changed.
-fn changeable(path: &Path, places: &Places) -> Result<PathBuf, String> {
+fn changeable(path: &Path, places: &[Places; 2]) -> Result<PathBuf, String> {
     let path = tidy(path)?;
     let place = real(&path);
-    match refuse(&path, places).or_else(|| refuse(&place, places)) {
+    let refused = places
+        .iter()
+        .find_map(|p| refuse(&path, p).or_else(|| refuse(&place, p)));
+    match refused {
         Some(why) => Err(why),
         None => Ok(place),
     }
 }
 
 /// Tidies a folder's path and makes sure things may be put in it.
-fn receiving(folder: &Path, places: &Places) -> Result<PathBuf, String> {
+fn receiving(folder: &Path, places: &[Places; 2]) -> Result<PathBuf, String> {
     let folder = tidy(folder)?;
     if !fs::metadata(verbatim(&folder)).is_ok_and(|m| m.is_dir()) {
         return Err(format!(
@@ -609,7 +633,10 @@ fn receiving(folder: &Path, places: &Places) -> Result<PathBuf, String> {
     } else {
         place
     };
-    if within(&folder, &places.windows) || within(&place, &places.windows) {
+    if places
+        .iter()
+        .any(|p| within(&folder, &p.windows) || within(&place, &p.windows))
+    {
         return Err(format!(
             "{} is part of Windows, so nothing can be put there.",
             name_of(&folder)
@@ -766,7 +793,7 @@ pub fn rename_in(
     places: &Places,
 ) -> Result<PathBuf, String> {
     valid_name(name)?;
-    changeable(path, places)?;
+    changeable(path, &spellings(places))?;
     let from = tidy(path)?;
     let old = name_of(&from);
     if what(&from).is_none() {
@@ -793,7 +820,7 @@ pub fn rename_in(
 
 pub fn new_folder(parent: &Path, name: &str, undo: &UndoLog) -> Result<PathBuf, String> {
     valid_name(name)?;
-    receiving(parent, &Places::detect())?;
+    receiving(parent, &spellings(&Places::detect()))?;
     let path = tidy(parent)?.join(name);
     fs::create_dir(verbatim(&path)).map_err(|e| match io_code(&e) {
         FILE_EXISTS | ALREADY_EXISTS => format!("There's already something called {name} here."),
@@ -859,6 +886,8 @@ pub struct Rig {
     /// Treat every move as if it went to another drive.
     pub across: bool,
     pub free_space: Option<u64>,
+    /// Pass on every bit of news at once, so a test can act partway through on any disk.
+    pub all_news: bool,
 }
 
 pub struct Runner {
@@ -919,7 +948,7 @@ impl Runner {
         target: Option<PathBuf>,
         clash: Clash,
     ) -> Result<u32, String> {
-        let places = self.rig.places.clone().unwrap_or_else(Places::detect);
+        let places = spellings(&self.rig.places.clone().unwrap_or_else(Places::detect));
         if sources.is_empty() {
             return Err("Nothing is selected.".into());
         }
@@ -1101,7 +1130,7 @@ impl Runner {
         let now = Instant::now();
         let news = {
             let mut pace = lock(&live.pace);
-            if now - pace.told < TELL_EVERY {
+            if now - pace.told < TELL_EVERY && !self.rig.all_news {
                 return;
             }
             pace.told = now;

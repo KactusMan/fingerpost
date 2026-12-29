@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use fingerpost_core::jobs::{Rig, Runner, new_folder, rename};
 use fingerpost_core::types::{Action, Clash, State};
 use fingerpost_core::undo::UndoLog;
+use headroom_core::places::shown;
 use tempfile::TempDir;
 
 struct Desk {
@@ -173,7 +174,8 @@ fn undoing_a_copy_recycles_only_what_has_not_changed() {
     desk.undo().unwrap();
     assert!(names(&desk.at("to")).is_empty());
     // In the bin, not gone.
-    headroom_core::recycle::restore(&desk.at(r"to\p")).unwrap();
+    let to = PathBuf::from(shown(&fs::canonicalize(desk.at("to")).unwrap()));
+    headroom_core::recycle::restore(&to.join("p")).unwrap();
     assert_eq!(desk.read(r"to\p\deep\a.txt"), "a");
 }
 
