@@ -520,7 +520,7 @@ async function draw() {
   const typing = document.activeElement?.id === 'find' && document.activeElement.selectionStart;
   $('main').replaceChildren(...page.flat().filter(Boolean));
   for (const view of [state.page === 'folder' && tab().view, state.page === 'find' && finder, ...(state.page === 'pair' ? state.panes : [])]) if (view) view.arrange();
-  if (typing !== false) { $('find')?.focus(); $('find')?.setSelectionRange(typing, typing); }
+  if (typing !== false && state.page === 'find') { $('find')?.focus(); $('find')?.setSelectionRange(typing, typing); }
   drawSide();
   drawDock();
 }
@@ -561,7 +561,7 @@ function folder() {
     note && h(`.note.${note.level}`, {}, icon('eye', 22), h('.grow', {}, h('b', {}, { leave: 'Leave this folder alone', care: 'Take care in here', clearable: 'This can be cleared' }[note.level]), h('p', {}, note.text))),
     !pictures && items.length > 0 && h('.cap', {}, h('span'), heads.map(([v, t]) => h('span', {}, h('button', { onclick: () => sortBy(v), 'aria-sort': state.sort.by === v && (state.sort.down ? 'descending' : 'ascending') }, t)))),
     items.length ? view.build(pictures ? 'tiles' : 'lines') : emptyFolder(view),
-    h('#dock')];
+    h('div', { id: 'dock' })];
 }
 
 function emptyFolder(view) {
@@ -682,7 +682,7 @@ async function peek(item) {
       h('.row', { style: { gap: '18px' } }, smallFolder(item, 62), h('.grow', {}, h('h2.clip', {}, item.name), h('p.soft', {}, [count(v.files, 'file'), v.folders && count(v.folders, 'folder'), size(v.size)].filter(Boolean).join(', ')))),
       pics.length > 0 && h(`.gal.n${pics.length}`, {}, pics.map(({ p, url }) => h('img', { src: url, alt: p.name, title: p.name, onerror: (e) => e.target.remove() }))),
       h('.facts-row', {}, v.biggest && h('dl', {}, h('dt', {}, 'Biggest file'), h('dd', {}, `${v.biggest.name}, ${size(v.biggest.size)}`)), h('dl', {}, h('dt', {}, 'Changed'), h('dd', {}, day(item.modified))))),
-    actions: [['Open', () => openItem(item, current()), true]],
+    actions: [['Close', null], ['Open', () => openItem(item, current()), true]],
   });
 }
 

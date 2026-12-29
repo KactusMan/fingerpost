@@ -1,6 +1,15 @@
 {
   "identifier": "main",
-  "description": "The window may only listen for progress events. Everything else goes through Headroom's own commands.",
+  "description": "The window may hear events and move, resize or close itself. Everything to do with files goes through Fingerpost's own commands.",
   "windows": ["main"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
+    "core:window:allow-close"
+  ]
 }

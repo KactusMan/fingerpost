@@ -46,7 +46,7 @@ Pictures come from `thumbUrl(id, size)`, defined in `ui/app.js`: `http://thumb.l
 | `start` | `action, ids, target, clash` | job id; `target` is a folder id, or null for `recycle` |
 | `cancel` | `job` | |
 | `retry` | `job` | job id: tries only the failed parts again |
-| `jobs` | | `Job[]` |
+| `jobs_now` | | `Job[]` |
 | `changes` | | `Change[]`, newest first |
 | `undo` | `change` | |
 | `clip_copy` | `ids, cut` | puts files on the Windows clipboard |
