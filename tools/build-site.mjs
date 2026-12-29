@@ -5,7 +5,7 @@ import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } f
 import { fileURLToPath } from 'node:url';
 
 /** The site's address. Everything in site/ writes {{SITE}} instead, so this is the only place to change it. */
-const SITE = 'https://fingerpost.vercel.app';
+const SITE = 'https://fingerpost-psi.vercel.app';
 const root = new URL('../', import.meta.url);
 const at = (p) => new URL(p, root);
 const read = (p) => readFileSync(at(p), 'utf8').replaceAll('\r\n', '\n').replaceAll('{{SITE}}', SITE);

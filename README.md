@@ -3,7 +3,7 @@
 A file explorer for Windows that shows you what's in a folder before you open it, how big it is, and when
 files were last used. It copies without stopping for one stuck file, and keeps a list of changes you can undo.
 
-**[Try it in your browser](https://fingerpost.vercel.app)** · **[Download for Windows](https://github.com/KactusMan/fingerpost/releases/latest/download/Fingerpost-setup.exe)** (Windows 10 and 11)
+**[Try it in your browser](https://fingerpost-psi.vercel.app)** · **[Download for Windows](https://github.com/KactusMan/fingerpost/releases/latest/download/Fingerpost-setup.exe)** (Windows 10 and 11)
 
 ![The Documents folder in Fingerpost, on a made-up laptop](site/img/documents-light.webp)
 
