@@ -459,7 +459,7 @@ mod tests {
         fs::write(root.join(r"a\deep\one.txt"), "much longer than before").unwrap();
         fs::write(root.join(r"c\deep\two.jpg"), "picture").unwrap();
         volume.note(|p| p.lost = true);
-        volume.note(|p| read_nothing(p));
+        volume.note(read_nothing);
 
         let stopped = AtomicBool::new(false);
         let mut unchecked = Vec::new();
